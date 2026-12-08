@@ -39,20 +39,28 @@ function describe(value: unknown): string {
   }
 }
 
-export function toException(value: unknown, fallbackType = "Error"): Exception {
+function describeException(value: unknown, fallbackType: string): Exception {
   if (isErrorLike(value)) {
     const type = typeof value.name === "string" && value.name ? value.name : "Error";
     const message = String(value.message ?? "").slice(0, MAX_MESSAGE);
-    let stacktrace = stackOf(value, type, message);
-    // The causes follow the error, as Node prints them.
-    let cause = value.cause;
-    for (let depth = 0; depth < MAX_CAUSES && cause !== undefined && cause !== null; depth += 1) {
-      const inner = toException(cause);
-      stacktrace = `${stacktrace ?? `${type}: ${message}`}\nCaused by: ${inner.stacktrace ?? `${inner.type}: ${inner.message}`}`;
-      cause = isErrorLike(cause) ? cause.cause : undefined;
-    }
-    return { message, stacktrace, type };
+    return { message, stacktrace: stackOf(value, type, message), type };
   }
   if (typeof value === "string") return { message: value.slice(0, MAX_MESSAGE), type: fallbackType };
   return { message: describe(value).slice(0, MAX_MESSAGE), type: fallbackType };
+}
+
+export function toException(value: unknown, fallbackType = "Error"): Exception {
+  const exception = describeException(value, fallbackType);
+  if (!isErrorLike(value)) return exception;
+
+  const seen = new Set<unknown>([value]);
+  let cause = value.cause;
+  for (let depth = 0; depth < MAX_CAUSES && cause != null && !seen.has(cause); depth += 1) {
+    seen.add(cause);
+    const inner = describeException(cause, "Error");
+    const outerStack = exception.stacktrace ?? `${exception.type}: ${exception.message}`;
+    exception.stacktrace = `${outerStack}\nCaused by: ${inner.stacktrace ?? `${inner.type}: ${inner.message}`}`;
+    cause = isErrorLike(cause) ? cause.cause : undefined;
+  }
+  return exception;
 }
